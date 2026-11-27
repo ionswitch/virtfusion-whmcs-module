@@ -42,6 +42,8 @@ use WHMCS\User\User;
  */
 class ConfigureService extends Module
 {
+    public const OS_OPTION_NAME = 'Operating System';
+
     /**
      * The first available VirtFusion control panel connection, as returned by
      * getCP(). Holds server URL and API token used for all API calls in this
@@ -258,6 +260,32 @@ class ConfigureService extends Module
         }
     }
 
+    public static function resolveInitialOsId(array $params): ?int
+    {
+        // WHMCS sends the machine value of a configurable option to the module.
+        $option = $params['configoptions'][self::OS_OPTION_NAME] ?? null;
+        $option = is_string($option) ? explode('|', $option, 2)[0] : $option;
+
+        return self::parseOsTemplateId($option)
+            ?? self::parseOsTemplateId($params['customfields']['Initial Operating System'] ?? null);
+    }
+
+    private static function parseOsTemplateId($value): ?int
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            return null;
+        }
+
+        $value = trim((string) $value);
+        if (! ctype_digit($value)) {
+            return null;
+        }
+
+        $id = filter_var(ltrim($value, '0'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return $id === false ? null : $id;
+    }
+
     /**
      * Trigger OS installation on a newly created VirtFusion server.
      *
@@ -267,7 +295,7 @@ class ConfigureService extends Module
      * is created first via createUserSshKey(). Returns true on HTTP 200/201.
      *
      * @param  int  $id  VirtFusion server ID to build.
-     * @param  array  $vars  WHMCS order vars, including customfields for OS and SSH key.
+     * @param  array  $vars  WHMCS order vars, including the OS and optional custom SSH key.
      * @param  int|null  $vfUserId  VirtFusion user ID, required when creating a new SSH key from a raw public key.
      * @return bool True if the build request was accepted, false otherwise.
      */
@@ -275,6 +303,13 @@ class ConfigureService extends Module
     {
         try {
             if (! $this->cp) {
+                return false;
+            }
+
+            $osId = self::resolveInitialOsId($vars);
+            if ($osId === null) {
+                Log::insert(__FUNCTION__, [], 'Skipped build: no valid initial operating system template ID');
+
                 return false;
             }
 
@@ -296,15 +331,8 @@ class ConfigureService extends Module
                 }
             }
 
-            $osId = $vars['customfields']['Initial Operating System'] ?? null;
-            if (empty($osId)) {
-                Log::insert(__FUNCTION__, [], 'Skipped build: Initial Operating System custom field is empty');
-
-                return false;
-            }
-
             $inputData = [
-                'operatingSystemId' => (int) $osId,
+                'operatingSystemId' => $osId,
                 'name' => $hostname,
                 'email' => true,
             ];

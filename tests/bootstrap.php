@@ -42,4 +42,5 @@ require_once VFD_LIB . '/Log.php';
 require_once VFD_LIB . '/Curl.php';
 require_once VFD_LIB . '/Cache.php';
 require_once VFD_LIB . '/Module.php';
+require_once VFD_LIB . '/ConfigureService.php';
 require_once VFD_LIB . '/StockControl.php';

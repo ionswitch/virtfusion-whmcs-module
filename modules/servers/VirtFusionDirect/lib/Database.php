@@ -135,6 +135,27 @@ class Database
     }
 
     /**
+     * @return int[] IDs of the product's OS dropdown or radio options.
+     */
+    public static function getOperatingSystemOptionIds(int $productId): array
+    {
+        $options = DB::table('tblproductconfiglinks as l')
+            ->join('tblproductconfigoptions as o', 'o.gid', '=', 'l.gid')
+            ->where('l.pid', $productId)
+            ->whereIn('o.optiontype', [1, 2])
+            ->get(['o.id', 'o.optionname']);
+
+        $ids = [];
+        foreach ($options as $option) {
+            if (explode('|', $option->optionname, 2)[0] === ConfigureService::OS_OPTION_NAME) {
+                $ids[] = (int) $option->id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
      * Fetches a VirtFusionDirect server record from tblservers.
      *
      * When $server is non-zero, returns the matching server by ID.

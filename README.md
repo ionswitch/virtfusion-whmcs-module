@@ -244,9 +244,15 @@ Each WHMCS product using this module needs:
 
 ### Custom Fields
 
-The module requires two custom fields per product: **Initial Operating System** and **Initial SSH Key**. These are **automatically created** when the module loads — no manual setup required.
+The module automatically creates **Initial Operating System** and **Initial SSH Key** for each VirtFusion product. The order form uses the OS gallery by default. When a visible **Operating System** configurable option is attached to the product, customers choose the OS through the native WHMCS control.
 
-The fields are hidden text boxes that are dynamically replaced by dropdown selects via JavaScript hooks on the order form. They are created for every product with the module type set to "VirtFusion Direct Provisioning".
+### Operating System Configurable Option
+
+1. In WHMCS, create a **Dropdown** or **Radio** configurable option named `Operating System` and attach its group to the product.
+2. Set each sub-option to `template ID|display name`, for example `42|Debian 13`. Use the actual VirtFusion template ID available for the product's package. Enter any OS-specific prices in WHMCS.
+3. For API orders, send the WHMCS option ID and selected WHMCS sub-option ID in `AddOrder.configoptions`. For orders using `AddOrder.customfields`, continue sending the VirtFusion template ID as the value of the **Initial Operating System** field.
+
+When both are supplied, a valid numeric template ID from the configurable option takes precedence. The module uses the custom field when the option is missing or has no valid numeric template ID.
 
 ### Module Configuration Options
 
@@ -628,7 +634,7 @@ This data appears in the WHMCS client area and admin product details.
 
 1. Verify the **Package ID** (Config Option 2) is correct
 2. Check that the package has OS templates assigned in VirtFusion
-3. Ensure the **"Initial Operating System"** custom field exists (exact name match required)
+3. Check that the **Operating System** configurable option has a numeric VirtFusion template ID before the pipe, or verify the **Initial Operating System** custom field is populated
 4. Check that hooks are loading: re-save product settings to trigger hook detection
 5. Inspect browser console for JavaScript errors
 
@@ -673,7 +679,7 @@ This data appears in the WHMCS client area and admin product details.
 
 5. **Filesystem Usage requires qemu-guest-agent** - The Filesystem Usage section in the Resources panel reads from `remoteState.agent.fsinfo`, which is populated only when `qemu-guest-agent` is installed and running inside the VM. Builds without the agent simply hide the section.
 
-6. **Order Form Custom Fields** - The custom fields ("Initial Operating System" and "Initial SSH Key") must be named exactly as specified. The module matches by field name with spaces removed and converted to lowercase.
+6. **Order Form Fields** - Use the exact custom field names **Initial Operating System** and **Initial SSH Key**. For configurable OS selection use the machine name **Operating System**.
 
 7. **Hooks File Detection** - WHMCS detects the `hooks.php` file when the module is first activated. If you add the module files to an already-active installation, you may need to deactivate and reactivate the module, or re-save the product settings.
 

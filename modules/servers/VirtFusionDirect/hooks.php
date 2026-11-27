@@ -313,27 +313,38 @@ add_hook('ShoppingCartValidateCheckout', 1, function ($vars) {
                 continue;
             }
 
-            // Check if Initial Operating System custom field has a value
-            if (isset($product['customfields']) && is_array($product['customfields'])) {
-                $osSelected = false;
-                $customFields = Capsule::table('tblcustomfields')
-                    ->where('relid', $pid)
-                    ->where('type', 'product')
-                    ->get();
-
-                foreach ($customFields as $field) {
-                    if (strtolower(str_replace(' ', '', $field->fieldname)) === 'initialoperatingsystem') {
-                        $fieldValue = $product['customfields'][$field->id] ?? '';
-                        if (! empty($fieldValue) && is_numeric($fieldValue)) {
-                            $osSelected = true;
-                        }
-                        break;
-                    }
+            // The cart stores WHMCS sub-option IDs. Provisioning receives their machine values.
+            $osParams = [];
+            foreach (Database::getOperatingSystemOptionIds((int) $pid) as $optionId) {
+                $selectedId = $product['configoptions'][$optionId] ?? null;
+                if (! is_scalar($selectedId) || ! ctype_digit((string) $selectedId)) {
+                    continue;
                 }
 
-                if (! $osSelected) {
-                    $errors[] = 'Please select an Operating System for your VPS order.';
+                $osParams['configoptions'][ConfigureService::OS_OPTION_NAME] = Capsule::table('tblproductconfigoptionssub')
+                    ->where('configid', $optionId)
+                    ->where('id', (int) $selectedId)
+                    ->value('optionname');
+
+                if (ConfigureService::resolveInitialOsId($osParams) !== null) {
+                    continue 2;
                 }
+            }
+
+            $customFields = Capsule::table('tblcustomfields')
+                ->where('relid', $pid)
+                ->where('type', 'product')
+                ->get(['id', 'fieldname']);
+
+            foreach ($customFields as $field) {
+                if (strtolower(str_replace(' ', '', $field->fieldname)) === 'initialoperatingsystem') {
+                    $osParams['customfields']['Initial Operating System'] = $product['customfields'][$field->id] ?? null;
+                    break;
+                }
+            }
+
+            if (ConfigureService::resolveInitialOsId($osParams) === null) {
+                $errors[] = 'Please select an Operating System for your VPS order.';
             }
         }
     } catch (Exception $e) {
@@ -358,24 +369,30 @@ add_hook('ClientAreaFooterOutput', 1, function ($vars) {
     try {
         $cs = new ConfigureService;
 
-        $templates_data = $cs->fetchTemplates(
-            $cs->fetchPackageByDbId($vars['productinfo']['pid']) ?? $cs->fetchPackageId($vars['productinfo']['name']),
-        );
+        $cartOptionIds = array_column($vars['configurableoptions'] ?? [], 'id');
+        $usesOsOption = $cartOptionIds !== [] && array_intersect(
+            $cartOptionIds,
+            Database::getOperatingSystemOptionIds((int) $vars['productinfo']['pid']),
+        ) !== [];
 
-        if (empty($templates_data)) {
-            return null;
+        $galleryData = [];
+        if (! $usesOsOption) {
+            $templates_data = $cs->fetchTemplates(
+                $cs->fetchPackageByDbId($vars['productinfo']['pid']) ?? $cs->fetchPackageId($vars['productinfo']['name']),
+            );
+            if (empty($templates_data)) {
+                return null;
+            }
+
+            $vfServer = Capsule::table('tblservers')
+                ->where('type', 'VirtFusionDirect')
+                ->where('disabled', 0)
+                ->first();
+            $galleryData = [
+                'baseUrl' => $vfServer ? rtrim('https://' . $vfServer->hostname, '/') : '',
+                'categories' => Module::groupOsTemplates($templates_data['data'] ?? [], true),
+            ];
         }
-
-        $vfServer = Capsule::table('tblservers')
-            ->where('type', 'VirtFusionDirect')
-            ->where('disabled', 0)
-            ->first();
-        $baseUrl = $vfServer ? rtrim('https://' . $vfServer->hostname, '/') : '';
-
-        $galleryData = [
-            'baseUrl' => $baseUrl,
-            'categories' => Module::groupOsTemplates($templates_data['data'] ?? [], true),
-        ];
 
         $sshKeys = [];
         $sshKeysOptions = [];
@@ -410,7 +427,7 @@ add_hook('ClientAreaFooterOutput', 1, function ($vars) {
         $osFieldId = $osID[0] ?? null;
         $sshFieldId = $sshID[0] ?? null;
 
-        if ($osFieldId === null) {
+        if (! $usesOsOption && $osFieldId === null) {
             return null;
         }
 
@@ -422,12 +439,19 @@ add_hook('ClientAreaFooterOutput', 1, function ($vars) {
     <script>
     document.addEventListener('DOMContentLoaded', function() {
         var osGalleryData = " . json_encode($galleryData, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
-        var sshKeys = ' . json_encode($sshKeysOptions, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ";
+        var sshKeys = ' . json_encode($sshKeysOptions, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
 
-        var osInputField = document.querySelector('[name=\"customfield[" . (int) $osFieldId . "]\"]');
-        var sshInputField = " . ($sshFieldId !== null ? "document.querySelector('[name=\"customfield[" . (int) $sshFieldId . "]\"]')" : 'null') . ';
-        var sshInputLabel = ' . ($sshFieldId !== null ? "document.querySelector('[for=\"customfield" . (int) $sshFieldId . "\"]')" : 'null') . ";
+        var osInputField = ' . ($osFieldId !== null ? "document.querySelector('[name=\"customfield[" . (int) $osFieldId . "]\"]')" : 'null') . ';
+        var sshInputField = ' . ($sshFieldId !== null ? "document.querySelector('[name=\"customfield[" . (int) $sshFieldId . "]\"]')" : 'null') . ';
+        var sshInputLabel = ' . ($sshFieldId !== null ? "document.querySelector('[for=\"customfield" . (int) $sshFieldId . "\"]')" : 'null') . ';
 
+        ' . ($usesOsOption ? "
+        if (osInputField) {
+            osInputField.style.display = 'none';
+            var osInputLabel = document.querySelector('[for=\"customfield" . (int) $osFieldId . "\"]');
+            if (osInputLabel) osInputLabel.style.display = 'none';
+        }
+        " : "
         if (!osInputField) return;
 
         // Brand color map (must match vfOsBrandColors in module.js)
@@ -597,6 +621,7 @@ add_hook('ClientAreaFooterOutput', 1, function ($vars) {
 
         osInputField.parentNode.insertBefore(galleryWrap, osInputField.nextSibling);
         osInputField.style.display = 'none';
+        ") . "
 
         // Handle SSH keys
         if (sshInputField) {
